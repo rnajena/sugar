@@ -117,3 +117,30 @@ def test_fastaindex_script():
         assert lines[2].startswith('>MCHU')
         assert len(lines[1]) == len(lines[3]) == 5
         # os.system(f'cat {fnameinp} | sugar index fetch -')
+
+
+@pytest.mark.xfail(sys.platform == 'darwin', reason='db module not working as expected for MacOS')
+@pytest.mark.parametrize('eol', ['\n', '\r\n'])
+def test_fastaindex_slices_line_endings(eol):
+    # multi-line FASTA with 10 sequence characters per line
+    seq1 = 'ACGTACGTAC' * 3 + 'GGG'
+    seq2 = 'TTTTTCCCCC' * 2
+    def lines(seq):
+        return [seq[k:k+10] for k in range(0, len(seq), 10)]
+    content = eol.join(['>seq1 first', *lines(seq1),
+                        '>seq2', *lines(seq2)]) + eol
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fastafile = os.path.join(tmpdir, 'test.fasta')
+        with open(fastafile, 'wb') as f:
+            f.write(content.encode('latin1'))
+        index = FastaIndex(os.path.join(tmpdir, 'test.sugarindex'),
+                           create=True, mode='binary')
+        index.add(fastafile, silent=True)
+        for i, j in [(0, 10), (5, 25), (9, 10), (10, 20), (19, 21),
+                     (3, None), (None, 21), (25, 33)]:
+            got = index.get_seq(('seq1', i, j))
+            assert str(got) == seq1[i:j]
+        assert str(index.get_seq(('seq2', 8, 12))) == seq2[8:12]
+        fasta = index.get_fasta([('seq1', 5, 25), ('seq2', 8, 12)])
+        assert fasta.endswith(eol)
+        assert fasta.count('>') == 2
