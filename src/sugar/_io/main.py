@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from functools import reduce, wraps
 import glob
 from importlib.resources import files
+import inspect
 import io
 import itertools
 import operator
@@ -113,9 +114,9 @@ def _detect_read_fmt_and_return_module(fname, fmt, what='seqs', **kw):
                 else:
                     msg = 'Try to read empty file-like object'
                 raise IOError(msg)
-        msg = ('{_MAP_WHAT[what].capitalize()} format cannot be auto-detected' +
-                f' for file {fname}. ' if isinstance(fname, str) else '. ' +
-                f'Supported formats are: {", ".join(FMTS_ALL[what])}')
+        where = f' for file {fname}' if isinstance(fname, str) else ''
+        msg = (f'{_MAP_WHAT[what].capitalize()} format cannot be auto-detected{where}. '
+               f'Supported formats are: {", ".join(FMTS_ALL[what])}')
         raise IOError(msg)
     fmt = fmt.lower()
     try:
@@ -191,6 +192,22 @@ def _allow_to_str(writer):
     return new_writer
 
 
+def _call_in_context(is_gen, cm_factory, func):
+    """
+    Call func(resource) while the context manager from cm_factory is open
+
+    For generator functions (iter_), the context is kept open
+    until the iteration finished, otherwise it is closed directly.
+    """
+    if is_gen:
+        def gen():
+            with cm_factory() as resource:
+                yield from func(resource)
+        return gen()
+    with cm_factory() as resource:
+        return func(resource)
+
+
 def _resolve_fname(example_fname='!data/example.gb'):
     """
     Decorator, takes filename as string and resolves the filename
@@ -201,6 +218,8 @@ def _resolve_fname(example_fname='!data/example.gb'):
     the ``example_fname`` file.
     """
     def wrapper(reader):
+        is_gen = inspect.isgeneratorfunction(reader)
+
         @wraps(reader)
         def new_reader(fname=None, *args, archive=None, **kw):
             # if isinstance(fname, io.StringIO):
@@ -255,14 +274,20 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     # unpack archive and run again with glob expr
                     if archive is True:
                         archive = None
-                    with tempfile.TemporaryDirectory() as tmpdir:
-                        shutil.unpack_archive(fname, tmpdir, archive)
-                        globexpr = os.path.join(tmpdir, '**/*.*')
-                        return new_reader(globexpr, *args, **kw)
+                    @contextmanager
+                    def unpacked():
+                        with tempfile.TemporaryDirectory() as tmpdir:
+                            shutil.unpack_archive(fname, tmpdir, archive)
+                            yield os.path.join(tmpdir, '**/*.*')
+                    return _call_in_context(
+                        is_gen, unpacked,
+                        lambda globexpr: new_reader(globexpr, *args, **kw))
                 elif archive == 'gz' or fname.endswith('.gz'):  # decompress file
+                    # decompress on the fly while reading
                     import gzip
-                    with gzip.open(fname) as f:
-                        fl = io.BytesIO(f.read())
+                    return _call_in_context(
+                        is_gen, lambda: gzip.open(fname),
+                        lambda f: reader(f, *args, **kw))
                 else:  # fname is just a simple filename, nothing to see, go further
                     fl = fname
             return reader(fl, *args, **kw)

@@ -2,7 +2,7 @@
 
 import glob
 from importlib.resources import files
-from io import StringIO
+from io import BytesIO, StringIO
 import os.path
 import tempfile
 
@@ -116,6 +116,27 @@ def test_archive():
     assert read()[0] in read('!data/io_test.zip')
 
 
+def test_iter_archive():
+    # temporary directory must exist until iteration is finished
+    seqs = read('!data/io_test.zip')
+    assert list(iter_('!data/io_test.zip')) == list(seqs)
+    for archive in ('zip', 'tar'):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fname = os.path.join(tmpdir, 'test.fasta')
+            read().write(fname, archive=archive)
+            fname = fname + '.' + archive
+            assert list(iter_(fname)) == list(read(fname))
+            # stop iteration early
+            for seq in iter_(fname):
+                break
+            assert isinstance(seq, sugar.BioSeq)
+
+
+def test_iter_uncompress():
+    assert list(iter_('!data/io_test.gz')) == list(read())
+    assert list(iter_('!data/io_test.gz', archive='gz')) == list(read())
+
+
 def test_write_archive():
     with tempfile.TemporaryDirectory() as tmpdir:
         fname = os.path.join(tmpdir, 'test.fasta')
@@ -167,6 +188,15 @@ def test_unknown_format_detected():
             read(fname)
         with pytest.raises(match='cannot be auto-detected'):
             read_fts(fname)
+        with pytest.raises(IOError) as excinfo:
+            read(fname)
+        msg = str(excinfo.value)
+        assert msg.startswith(f'Sequence format cannot be auto-detected for file {fname}. ')
+        assert 'Supported formats are: ' in msg and 'fasta' in msg
+        with pytest.raises(IOError) as excinfo:
+            read_fts(BytesIO(b'crazy unknown format\n'))
+        msg = str(excinfo.value)
+        assert msg.startswith('Feature format cannot be auto-detected. Supported formats are: ')
         with pytest.raises(match='cannot be auto-detected'):
             for _ in iter_(fname):
                 pass
