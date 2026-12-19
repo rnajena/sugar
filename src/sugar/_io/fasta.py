@@ -11,6 +11,7 @@ from sugar._io.util import _add_fmt_doc
 filename_extensions_fasta = ['fasta', 'fa', 'fna', 'faa', 'fas']
 
 def is_fasta(f, **kw):
+    #TODO: allow comment on first line
     content = f.read(50)
     return content.strip().startswith('>')
 

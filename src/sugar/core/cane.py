@@ -390,7 +390,7 @@ def find_orfs(seq, rf='all', start='start', stop='stop', need_start='always', ne
         use the ``need_start='never'`` option instead.
     """
     # rf  0, 1, 2, -1, -2, -3, 'fwd', 'bwd', 'all'
-    assert need_start in ('never', 'always', 'once')
+    assert need_start in ('never', 'always', 'once')  # TODO: add option 'always_except_first'
     assert nested in ('no', 'other', 'all')
     if isinstance(rf, int):
         rf = (rf,)
