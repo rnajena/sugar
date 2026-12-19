@@ -149,6 +149,44 @@ def test_write_archive():
         seqs.write(fname + '.zip')
 
 
+@pytest.mark.parametrize('ext,magic', [
+    ('.zip', b'PK'), ('.tar', None),
+    ('.tar.gz', b'\x1f\x8b'), ('.tgz', b'\x1f\x8b'),
+    ('.tar.bz2', b'BZh'), ('.tbz2', b'BZh'),
+    ('.tar.xz', b'\xfd7zXZ'), ('.txz', b'\xfd7zXZ')])
+def test_write_archive_extensions(ext, magic):
+    import tarfile
+    seqs = read()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = os.path.join(tmpdir, 'test.fasta' + ext)
+        seqs.write(fname)
+        # archive is written with exactly the requested file name
+        assert os.listdir(tmpdir) == ['test.fasta' + ext]
+        with open(fname, 'rb') as f:
+            start = f.read(6)
+        if magic is None:
+            assert tarfile.is_tarfile(fname)
+        else:
+            assert start.startswith(magic)
+        seqs2 = read(fname)
+        assert [str(seq) for seq in seqs2] == [str(seq) for seq in seqs]
+
+
+def test_archive_false():
+    # write and read plain files, even if the file name indicates an archive
+    seqs = read()
+    expected = [str(seq) for seq in seqs]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for name in ('test.fasta.zip', 'test.fasta.tar.gz', 'test.fasta.gz'):
+            fname = os.path.join(tmpdir, name)
+            seqs.write(fname, 'fasta', archive=False)
+            with open(fname) as f:
+                assert f.read().startswith('>')
+            seqs2 = read(fname, archive=False)
+            assert [str(seq) for seq in seqs2] == expected
+            assert [str(seq) for seq in iter_(fname, archive=False)] == expected
+
+
 @pytest.mark.webtest
 def test_download():
     url = 'https://raw.githubusercontent.com/rnajena/sugar/master/src/sugar/tests/data/example.gb'

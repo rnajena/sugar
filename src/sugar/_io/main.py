@@ -143,6 +143,18 @@ def _detect_write_fmt_and_return_module(fname, fmt, what='seqs'):
     return fmt, module
 
 
+def _archive_exts_write():
+    """
+    Return list of (extension, archive format) tuples for writing archives
+
+    The list is sorted by length of the extension, longer extensions first.
+    """
+    writable = {name for name, _ in shutil.get_archive_formats()}
+    exts = [(ext, name) for name, exts, _ in shutil.get_unpack_formats()
+            if name in writable for ext in exts]
+    return sorted(exts, key=lambda x: -len(x[0]))
+
+
 def _resolve_archive(writer):
     @wraps(writer)
     def new_writer(objs, fname, *args, archive=None, **kw):
@@ -151,30 +163,32 @@ def _resolve_archive(writer):
         elif archive is not None and not isinstance(fname, str):
             msg = 'archive option is only allowed for file names, not file-like objects'
             raise ValueError(msg)
+        target = None  # requested file name of the archive
         if isinstance(fname, str):
             if archive is not False:
-                # we do not use the list _io.util.ARCHIVE_EXTS here,
-                # because we need to check .bz.tar and cohorts before .tar
-                for ext in ['.zip', '.gz.tar', '.bz.tar', '.xz.tar', '.tar']:
+                for ext, archive2 in _archive_exts_write():
                     if fname.endswith(ext):
-                        archive2 = ext.replace('.', '')
                         if isinstance(archive, str) and archive != archive2:
                             from warnings import warn
                             warn('Archive parameter and file name indicate different type, '
                                  f'use {archive} over {archive2}')
                         else:
                             archive = archive2
+                            target = fname
                         fname = fname.removesuffix(ext)
                         break
             if archive is True:
                 archive = 'zip'
-        if archive is None:
-            return  writer(objs, fname, *args, **kw)
+        if archive is None or archive is False:
+            return writer(objs, fname, *args, **kw)
         else:
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmpfname = os.path.join(tmpdir, os.path.basename(fname))
                 writer(objs, tmpfname, *args, **kw)
-                shutil.make_archive(fname, archive, tmpdir)
+                created = shutil.make_archive(fname, archive, tmpdir)
+            # make_archive uses the default extension, e.g. .tar.gz for .tgz
+            if target is not None and os.path.abspath(created) != os.path.abspath(target):
+                os.replace(created, target)
     return new_writer
 
 
@@ -246,7 +260,8 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     r = requests.get(fname)
                     r.raise_for_status()
                     bname = os.path.basename(urlparse(fname).path)
-                    if (archive is not None and archive != 'gz' or any(
+                    if archive is not False and (
+                            archive is not None and archive != 'gz' or any(
                             bname.endswith('.' + ext) for ext in ARCHIVE_EXTS)):
                         # download archive and run function again
                         @contextmanager
@@ -259,7 +274,7 @@ def _resolve_fname(example_fname='!data/example.gb'):
                         return _call_in_context(
                             is_gen, downloaded,
                             lambda tmpfname: new_reader(tmpfname, *args, archive=archive, **kw))
-                    elif archive == 'gz' or bname.endswith('.gz'):  # decompress download
+                    elif archive == 'gz' or archive is None and bname.endswith('.gz'):  # decompress download
                         import gzip
                         fl = io.BytesIO(gzip.decompress(r.content))
                     else:
@@ -275,7 +290,8 @@ def _resolve_fname(example_fname='!data/example.gb'):
                         return reduce(operator.add, objs)
                     else:  # iter_ was wrapped
                         return reduce(itertools.chain, objs)
-                elif (archive is not None and archive != 'gz' or any(
+                elif archive is not False and (
+                        archive is not None and archive != 'gz' or any(
                         fname.endswith('.' + ext) for ext in ARCHIVE_EXTS)):
                     # unpack archive and run again with glob expr
                     if archive is True:
@@ -288,7 +304,7 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     return _call_in_context(
                         is_gen, unpacked,
                         lambda globexpr: new_reader(globexpr, *args, **kw))
-                elif archive == 'gz' or fname.endswith('.gz'):  # decompress file
+                elif archive == 'gz' or archive is None and fname.endswith('.gz'):  # decompress file
                     # decompress on the fly while reading
                     import gzip
                     return _call_in_context(
@@ -350,7 +366,8 @@ def read(fname, fmt=None, *, mode='r', encoding=None, **kw):
         you do
     :param encoding: encoding of the file
     :param archive: Explicitly request reading an archive, type may be specified
-       (default: auto-detect from file extension)
+       (default: auto-detect from file extension),
+       use ``archive=False`` to read the file as it is
 
     All other kwargs are passed to the underlying reader routine.
 
@@ -413,7 +430,8 @@ def read_fts(fname, fmt=None, *, mode='r', encoding=None, **kw):
         you do
     :param encoding: encoding of the file
     :param archive: Explicitly request reading an archive, type may be specified
-       (default: auto-detect from file extension)
+       (default: auto-detect from file extension),
+       use ``archive=False`` to read the file as it is
 
     All other kwargs are passed to the underlying reader routine.
 
@@ -452,7 +470,8 @@ def write(seqs, fname, fmt=None, *, mode='w', encoding=None, **kw):
         this will only work with compatible formats (i.e. FASTA)
     :param encoding: encoding of the file
     :param archive: Explicitly request writing an archive, type may be specified
-        (default: auto-detect from file extension)
+        (default: auto-detect from file extension),
+        use ``archive=False`` to write a plain file
 
     All other kwargs are passed to the underlying writer routine.
 
@@ -488,7 +507,8 @@ def write_fts(fts, fname=None, fmt=None, *, mode='w', encoding=None, **kw):
         you do
     :param encoding: encoding of the file
     :param archive: Explicitly request writing an archive, type may be specified
-        (default: auto-detect from file extension)
+        (default: auto-detect from file extension),
+        use ``archive=False`` to write a plain file
 
     All other kwargs are passed to the underlying writer routine.
 
