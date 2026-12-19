@@ -153,7 +153,8 @@ def test_write_archive():
     ('.zip', b'PK'), ('.tar', None),
     ('.tar.gz', b'\x1f\x8b'), ('.tgz', b'\x1f\x8b'),
     ('.tar.bz2', b'BZh'), ('.tbz2', b'BZh'),
-    ('.tar.xz', b'\xfd7zXZ'), ('.txz', b'\xfd7zXZ')])
+    ('.tar.xz', b'\xfd7zXZ'), ('.txz', b'\xfd7zXZ'),
+    ('.gz', b'\x1f\x8b'), ('.bz2', b'BZh'), ('.xz', b'\xfd7zXZ')])
 def test_write_archive_extensions(ext, magic):
     import tarfile
     seqs = read()
@@ -170,6 +171,42 @@ def test_write_archive_extensions(ext, magic):
             assert start.startswith(magic)
         seqs2 = read(fname)
         assert [str(seq) for seq in seqs2] == [str(seq) for seq in seqs]
+        assert [str(seq) for seq in iter_(fname)] == [str(seq) for seq in seqs]
+
+
+@pytest.mark.parametrize('comp', ['gz', 'bz2', 'xz'])
+def test_compression_explicit(comp):
+    # compression given by archive parameter, not by file extension
+    seqs = read()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = os.path.join(tmpdir, 'test.fasta')
+        seqs.write(fname, archive=comp)
+        assert os.listdir(tmpdir) == ['test.fasta.' + comp]
+        fname2 = os.path.join(tmpdir, 'test')
+        os.rename(fname + '.' + comp, fname2)
+        seqs2 = read(fname2, archive=comp)
+        assert [str(seq) for seq in seqs2] == [str(seq) for seq in seqs]
+        fts = read_fts()
+        fts.write(fname + '.gff.' + comp)
+        assert len(read_fts(fname + '.gff.' + comp)) == len(fts)
+
+
+@pytest.mark.parametrize('comp', ['gz', 'bz2', 'xz'])
+def test_download_compressed(monkeypatch, comp):
+    # offline test, replace requests.get by a stub returning compressed data
+    import importlib
+    requests = pytest.importorskip('requests')
+    module = importlib.import_module({'gz': 'gzip', 'bz2': 'bz2', 'xz': 'lzma'}[comp])
+    seqs = read()
+    content = module.compress(seqs.tofmtstr('fasta').encode())
+    class Response:
+        def __init__(self):
+            self.content = content
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(requests, 'get', lambda url: Response())
+    seqs2 = read(f'https://example.org/data/test.fasta.{comp}')
+    assert [str(seq) for seq in seqs2] == [str(seq) for seq in seqs]
 
 
 def test_archive_false():

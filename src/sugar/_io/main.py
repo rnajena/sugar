@@ -143,15 +143,37 @@ def _detect_write_fmt_and_return_module(fname, fmt, what='seqs'):
     return fmt, module
 
 
+# single-file compressions, file extension -> module of standard library
+_COMPRESSIONS = {'gz': 'gzip', 'bz2': 'bz2', 'xz': 'lzma'}
+
+
+def _compression_module(comp):
+    import importlib
+    return importlib.import_module(_COMPRESSIONS[comp])
+
+
+def _detect_compression(fname, archive):
+    """Return single-file compression (gz, bz2, xz) or None"""
+    if archive in _COMPRESSIONS:
+        return archive
+    if archive is None:
+        for comp in _COMPRESSIONS:
+            if fname.endswith('.' + comp):
+                return comp
+
+
 def _archive_exts_write():
     """
     Return list of (extension, archive format) tuples for writing archives
 
-    The list is sorted by length of the extension, longer extensions first.
+    Includes single-file compressions.
+    The list is sorted by length of the extension, longer extensions first,
+    so that .tar.gz is checked before .gz.
     """
     writable = {name for name, _ in shutil.get_archive_formats()}
     exts = [(ext, name) for name, exts, _ in shutil.get_unpack_formats()
             if name in writable for ext in exts]
+    exts.extend(('.' + comp, comp) for comp in _COMPRESSIONS)
     return sorted(exts, key=lambda x: -len(x[0]))
 
 
@@ -181,6 +203,15 @@ def _resolve_archive(writer):
                 archive = 'zip'
         if archive is None or archive is False:
             return writer(objs, fname, *args, **kw)
+        elif archive in _COMPRESSIONS:
+            if target is None:
+                target = fname + '.' + archive
+            module = _compression_module(archive)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmpfname = os.path.join(tmpdir, os.path.basename(fname))
+                writer(objs, tmpfname, *args, **kw)
+                with open(tmpfname, 'rb') as fin, module.open(target, 'wb') as fout:
+                    shutil.copyfileobj(fin, fout)
         else:
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmpfname = os.path.join(tmpdir, os.path.basename(fname))
@@ -261,7 +292,7 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     r.raise_for_status()
                     bname = os.path.basename(urlparse(fname).path)
                     if archive is not False and (
-                            archive is not None and archive != 'gz' or any(
+                            archive is not None and archive not in _COMPRESSIONS or any(
                             bname.endswith('.' + ext) for ext in ARCHIVE_EXTS)):
                         # download archive and run function again
                         @contextmanager
@@ -274,9 +305,8 @@ def _resolve_fname(example_fname='!data/example.gb'):
                         return _call_in_context(
                             is_gen, downloaded,
                             lambda tmpfname: new_reader(tmpfname, *args, archive=archive, **kw))
-                    elif archive == 'gz' or archive is None and bname.endswith('.gz'):  # decompress download
-                        import gzip
-                        fl = io.BytesIO(gzip.decompress(r.content))
+                    elif comp := _detect_compression(bname, archive):  # decompress download
+                        fl = io.BytesIO(_compression_module(comp).decompress(r.content))
                     else:
                         # fl = io.StringIO(r.text)  # download is just data
                         fl = io.BytesIO(r.content)  # download is just data
@@ -291,7 +321,7 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     else:  # iter_ was wrapped
                         return reduce(itertools.chain, objs)
                 elif archive is not False and (
-                        archive is not None and archive != 'gz' or any(
+                        archive is not None and archive not in _COMPRESSIONS or any(
                         fname.endswith('.' + ext) for ext in ARCHIVE_EXTS)):
                     # unpack archive and run again with glob expr
                     if archive is True:
@@ -304,11 +334,11 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     return _call_in_context(
                         is_gen, unpacked,
                         lambda globexpr: new_reader(globexpr, *args, **kw))
-                elif archive == 'gz' or archive is None and fname.endswith('.gz'):  # decompress file
+                elif comp := _detect_compression(fname, archive):  # decompress file
                     # decompress on the fly while reading
-                    import gzip
+                    module = _compression_module(comp)
                     return _call_in_context(
-                        is_gen, lambda: gzip.open(fname),
+                        is_gen, lambda: module.open(fname),
                         lambda f: reader(f, *args, **kw))
                 else:  # fname is just a simple filename, nothing to see, go further
                     fl = fname
@@ -359,13 +389,14 @@ def read(fname, fmt=None, *, mode='r', encoding=None, **kw):
 
     :param fname: filename, can also be a glob expression,
         a web resource,
-        an archive, gzipped file,
+        an archive, a compressed file (gz, bz2, xz),
         or a file-like object (e.g. `~io.BytesIO`, `~io.StringIO`).
     :param fmt: format of the file (default: auto-detect from content)
     :param mode: mode for opening the file, change this only if you know what
         you do
     :param encoding: encoding of the file
-    :param archive: Explicitly request reading an archive, type may be specified
+    :param archive: Explicitly request reading an archive or compressed file,
+       type may be specified, e.g. ``'zip'``, ``'gztar'``, ``'gz'``, ``'bz2'``, ``'xz'``
        (default: auto-detect from file extension),
        use ``archive=False`` to read the file as it is
 
@@ -422,14 +453,15 @@ def read_fts(fname, fmt=None, *, mode='r', encoding=None, **kw):
 
     :param fname: Filename, can also be a glob expression,
         a web resource,
-        an archive, gzipped file,
+        an archive, a compressed file (gz, bz2, xz),
         or a file-like object (e.g. `~io.BytesIO`, `~io.StringIO`)
 
     :param fmt: format of the file (default: auto-detect from content)
     :param mode: mode for opening the file, change this only if you know what
         you do
     :param encoding: encoding of the file
-    :param archive: Explicitly request reading an archive, type may be specified
+    :param archive: Explicitly request reading an archive or compressed file,
+       type may be specified, e.g. ``'zip'``, ``'gztar'``, ``'gz'``, ``'bz2'``, ``'xz'``
        (default: auto-detect from file extension),
        use ``archive=False`` to read the file as it is
 
@@ -469,7 +501,8 @@ def write(seqs, fname, fmt=None, *, mode='w', encoding=None, **kw):
         you do, you may use ``mode='a'`` for appending to an existing file, but
         this will only work with compatible formats (i.e. FASTA)
     :param encoding: encoding of the file
-    :param archive: Explicitly request writing an archive, type may be specified
+    :param archive: Explicitly request writing an archive or compressed file,
+        type may be specified, e.g. ``'zip'``, ``'gztar'``, ``'gz'``, ``'bz2'``, ``'xz'``
         (default: auto-detect from file extension),
         use ``archive=False`` to write a plain file
 
@@ -506,7 +539,8 @@ def write_fts(fts, fname=None, fmt=None, *, mode='w', encoding=None, **kw):
     :param mode: mode for opening the file, change this only if you know what
         you do
     :param encoding: encoding of the file
-    :param archive: Explicitly request writing an archive, type may be specified
+    :param archive: Explicitly request writing an archive or compressed file,
+        type may be specified, e.g. ``'zip'``, ``'gztar'``, ``'gz'``, ``'bz2'``, ``'xz'``
         (default: auto-detect from file extension),
         use ``archive=False`` to write a plain file
 
