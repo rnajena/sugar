@@ -209,6 +209,46 @@ def test_download_compressed(monkeypatch, comp):
     assert [str(seq) for seq in seqs2] == [str(seq) for seq in seqs]
 
 
+@pytest.mark.parametrize('comp', ['gz', 'bz2', 'xz'])
+def test_compression_append(comp):
+    seqs = read()
+    ids = [seq.id for seq in seqs]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = os.path.join(tmpdir, 'test.fasta.' + comp)
+        # append to a not yet existing file
+        seqs[:1].write(fname, mode='a')
+        seqs[1:].write(fname, mode='a')
+        seqs[:1].write(fname, mode='a')
+        assert [seq.id for seq in read(fname)] == ids + ids[:1]
+        assert [seq.id for seq in iter_(fname)] == ids + ids[:1]
+        # mode='w' still overwrites the file
+        seqs.write(fname)
+        assert [seq.id for seq in read(fname)] == ids
+
+
+def test_compression_append_to_plain_file():
+    seqs = read()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = os.path.join(tmpdir, 'test.fasta.gz')
+        seqs.write(fname, 'fasta', archive=False)
+        size = os.path.getsize(fname)
+        with pytest.raises(ValueError, match='not gz compressed'):
+            seqs.write(fname, mode='a')
+        assert os.path.getsize(fname) == size
+
+
+@pytest.mark.parametrize('ext', ['.zip', '.tar', '.tar.gz'])
+def test_archive_append_not_supported(ext):
+    seqs = read()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = os.path.join(tmpdir, 'test.fasta' + ext)
+        seqs.write(fname)
+        size = os.path.getsize(fname)
+        with pytest.raises(ValueError, match='not supported for archives'):
+            seqs.write(fname, mode='a')
+        assert os.path.getsize(fname) == size
+
+
 def test_archive_false():
     # write and read plain files, even if the file name indicates an archive
     seqs = read()

@@ -145,6 +145,8 @@ def _detect_write_fmt_and_return_module(fname, fmt, what='seqs'):
 
 # single-file compressions, file extension -> module of standard library
 _COMPRESSIONS = {'gz': 'gzip', 'bz2': 'bz2', 'xz': 'lzma'}
+# magic bytes at the start of compressed files
+_COMPRESSION_MAGIC = {'gz': b'\x1f\x8b', 'bz2': b'BZh', 'xz': b'\xfd7zXZ\x00'}
 
 
 def _compression_module(comp):
@@ -203,15 +205,29 @@ def _resolve_archive(writer):
                 archive = 'zip'
         if archive is None or archive is False:
             return writer(objs, fname, *args, **kw)
-        elif archive in _COMPRESSIONS:
+        append = 'a' in kw.get('mode', 'w')
+        if archive in _COMPRESSIONS:
             if target is None:
                 target = fname + '.' + archive
+            if append and os.path.exists(target) and os.path.getsize(target) > 0:
+                # appending a plain file with a compressed block makes it unreadable
+                magic = _COMPRESSION_MAGIC[archive]
+                with open(target, 'rb') as f:
+                    if f.read(len(magic)) != magic:
+                        raise ValueError(f'Cannot append to {target}, the existing '
+                                         f'file is not {archive} compressed')
             module = _compression_module(archive)
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmpfname = os.path.join(tmpdir, os.path.basename(fname))
                 writer(objs, tmpfname, *args, **kw)
-                with open(tmpfname, 'rb') as fin, module.open(target, 'wb') as fout:
+                # in append mode the new data is added as an additional
+                # compressed block, readers decompress all blocks
+                with (open(tmpfname, 'rb') as fin,
+                      module.open(target, 'ab' if append else 'wb') as fout):
                     shutil.copyfileobj(fin, fout)
+        elif append:
+            raise ValueError('Appending (mode="a") is not supported for archives, '
+                             'only for single compressed files (gz, bz2, xz)')
         else:
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmpfname = os.path.join(tmpdir, os.path.basename(fname))
