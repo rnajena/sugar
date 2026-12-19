@@ -106,6 +106,8 @@ def test_fastaindex_script():
         fnameinp = os.path.join(tmpdir, 'inp.txt')
         with open(fnameinp, 'w') as f:
             f.write(data)
-        with redirect_stdout(None):
+        with redirect_stdout(io.StringIO()) as out:
             cli(f'index fetch {odb} {fnameinp}'.split())
+        assert out.getvalue().startswith('>BTBSCRYR')
+        assert not os.path.exists('-')
         # os.system(f'cat {fnameinp} | sugar index fetch -')

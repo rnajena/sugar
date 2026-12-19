@@ -440,7 +440,7 @@ def _fastaindex_cmd(idxcommand, dbname, mode=None, path=None, seqids=None,
         case 'fetch':
             index = FastaIndex(dbname)
             fasta = index.get_fasta(_parse_cmd_seqids(seqids))
-            if out == '_':
+            if out == '-':
                 print(fasta)
             else:
                 with open(out, 'w') as f:
