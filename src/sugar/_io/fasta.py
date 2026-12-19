@@ -11,9 +11,14 @@ from sugar._io.util import _add_fmt_doc
 filename_extensions_fasta = ['fasta', 'fa', 'fna', 'faa', 'fas']
 
 def is_fasta(f, **kw):
-    #TODO: allow comment on first line
-    content = f.read(50)
-    return content.strip().startswith('>')
+    # skip leading comment and empty lines, first other line must be a header
+    for line in f.read(1000).splitlines():
+        line = line.strip()
+        if line.startswith('>'):
+            return True
+        if line and not line.startswith(';'):
+            return False
+    return False
 
 
 def _create_bioseq(datalines, id_, header):

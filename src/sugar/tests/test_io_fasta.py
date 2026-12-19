@@ -2,7 +2,8 @@
 from io import StringIO
 
 from sugar import read, iter_
-from sugar._io.fasta import _id_from_header
+from sugar._io.fasta import _id_from_header, is_fasta
+from sugar._io.main import detect
 
 def test_fasta_in():
     seqs = read('!data/example.fasta')
@@ -33,3 +34,26 @@ def test_fasta_header():
         f.seek(0)
         seqs2 = read(f)
     assert seqs2[0].meta._fasta.header == header
+
+
+def test_fasta_detect_with_comments():
+    fasta = (
+        '; a comment line that is longer than fifty characters in total\n'
+        ';another comment\n'
+        '\n'
+        '>seq1 some description\n'
+        'ACGT\n'
+        '>seq2\n'
+        'GGCC\n'
+        )
+    assert detect(StringIO(fasta)) == 'fasta'
+    comments = []
+    seqs = read(StringIO(fasta), comments=comments)
+    assert len(seqs) == 2
+    assert seqs[0].id == 'seq1'
+    assert str(seqs[1]) == 'GGCC'
+    assert len(comments) == 2
+    assert is_fasta(StringIO('>seq\nACGT\n'))
+    assert not is_fasta(StringIO(';comment\nACGT\n'))
+    assert not is_fasta(StringIO('ACGT\n'))
+    assert not is_fasta(StringIO(''))
