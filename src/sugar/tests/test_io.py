@@ -161,6 +161,29 @@ def test_download_uncompress():
     assert read(url) == read()
 
 
+def test_download_archive_no_temp_files_left(monkeypatch, tmp_path):
+    # offline test, replace requests.get by a stub returning a zip archive
+    requests = pytest.importorskip('requests')
+    zipfile = str(files('sugar.tests.data').joinpath('io_test.zip'))
+    with open(zipfile, 'rb') as f:
+        content = f.read()
+    class Response:
+        def __init__(self):
+            self.content = content
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(requests, 'get', lambda url: Response())
+    tmpdir = tmp_path / 'tmp'
+    tmpdir.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmpdir))
+    url = 'https://example.org/data/io_test.zip'
+    seqs = read(url)
+    assert read()[0] in seqs
+    assert list(tmpdir.iterdir()) == []
+    assert list(iter_(url)) == list(seqs)
+    assert list(tmpdir.iterdir()) == []
+
+
 @pytest.mark.webtest
 def test_download_zip():
     url = 'https://raw.githubusercontent.com/rnajena/sugar/master/src/sugar/tests/data/io_test.zip'

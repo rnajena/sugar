@@ -249,10 +249,16 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     if (archive is not None and archive != 'gz' or any(
                             bname.endswith('.' + ext) for ext in ARCHIVE_EXTS)):
                         # download archive and run function again
-                        with tempfile.NamedTemporaryFile(suffix=bname, delete=False) as f:
-                            f.write(r.content)
-                            f.close()
-                            return new_reader(f.name, *args, archive=archive, **kw)
+                        @contextmanager
+                        def downloaded():
+                            with tempfile.TemporaryDirectory() as tmpdir:
+                                tmpfname = os.path.join(tmpdir, bname or 'download')
+                                with open(tmpfname, 'wb') as f:
+                                    f.write(r.content)
+                                yield tmpfname
+                        return _call_in_context(
+                            is_gen, downloaded,
+                            lambda tmpfname: new_reader(tmpfname, *args, archive=archive, **kw))
                     elif archive == 'gz' or bname.endswith('.gz'):  # decompress download
                         import gzip
                         fl = io.BytesIO(gzip.decompress(r.content))
