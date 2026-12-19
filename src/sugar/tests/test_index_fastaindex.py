@@ -108,6 +108,12 @@ def test_fastaindex_script():
             f.write(data)
         with redirect_stdout(io.StringIO()) as out:
             cli(f'index fetch {odb} {fnameinp}'.split())
-        assert out.getvalue().startswith('>BTBSCRYR')
         assert not os.path.exists('-')
+        fasta = out.getvalue()
+        assert fasta.endswith('\n')
+        lines = fasta.splitlines()
+        assert len(lines) == 4
+        assert lines[0].startswith('>BTBSCRYR')
+        assert lines[2].startswith('>MCHU')
+        assert len(lines[1]) == len(lines[3]) == 5
         # os.system(f'cat {fnameinp} | sugar index fetch -')

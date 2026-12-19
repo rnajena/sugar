@@ -84,8 +84,22 @@ def _iter_fasta_index(fname, seek=None, silent=False):
         pbar.close()
 
 
+def _ensure_eol(data):
+    """Make sure data ends with a line break, use line ending of first line"""
+    if data and not data.endswith(b'\n'):
+        k = data.find(b'\n')
+        data += b'\r\n' if k > 0 and data[k-1:k] == b'\r' else b'\n'
+    return data
+
+
 def _extract_seqdata(fname, linelen, start, index=(None, None),
                      onlyheader=False):
+    return _ensure_eol(_extract_seqdata_raw(fname, linelen, start,
+                                            index=index, onlyheader=onlyheader))
+
+
+def _extract_seqdata_raw(fname, linelen, start, index=(None, None),
+                         onlyheader=False):
     with open(fname, 'r+b') as file:
         with mmap.mmap(file.fileno(), 0) as f:
             f.seek(start)
@@ -441,7 +455,7 @@ def _fastaindex_cmd(idxcommand, dbname, mode=None, path=None, seqids=None,
             index = FastaIndex(dbname)
             fasta = index.get_fasta(_parse_cmd_seqids(seqids))
             if out == '-':
-                print(fasta)
+                print(fasta, end='')
             else:
                 with open(out, 'w') as f:
                     f.write(fasta)
