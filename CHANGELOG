@@ -1,4 +1,4 @@
-### dev
+### v1.3.0
   * io:
     - fasta: detect FASTA files starting with comment lines
     - fix iter_() for zip and tar archives
