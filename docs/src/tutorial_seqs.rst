@@ -12,6 +12,9 @@ It can handle glob expressions, web resources, archives,
 and automatically detects file formats by inspecting the file contents.
 To write sequences to files, use the `.BioBasket.write()` method.
 When writing, the format can be automatically detected from the file extension.
+Compressed files (gz, bz2, xz) are decompressed on the fly when reading,
+and written compressed or as an archive if the file name has a corresponding
+extension, e.g. ``seqs.write('seqs.fasta.gz')`` or ``seqs.write('seqs.fasta.zip')``.
 
 .. note::
    If you don't have any example files on hand:

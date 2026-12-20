@@ -1,3 +1,19 @@
+### dev
+  * io:
+    - fasta: detect FASTA files starting with comment lines
+    - fix iter_() for zip and tar archives
+    - iter_() now streams .gz files instead of decompressing them into memory
+    - add reading and writing of single-file bz2 and xz compression, add writing of gz files
+    - detect gz, bz2 and xz compression from file content (files without extension, stdin, URLs, file-like objects)
+    - fix writing .tar.gz, .tar.bz2, .tar.xz (and .tgz, .tbz2, .txz) archives, these were written as plain text
+    - allow archive=False for reading and writing
+    - support mode='a' for compressed files, raise an error for appending to archives
+    - fix temporary file leak when reading archives from URLs
+    - better error messages if the format cannot be detected
+  * index:
+    - fix `sugar index fetch` writing to a file named "-" instead of stdout
+    - fix missing line breaks between sequence slices in fetched FASTA
+    - fix slicing of FASTA files with Windows line endings
 ### v1.2.2
   * small fix in BioSeq._getindex when slicing the end of a sequence
 ### v1.2.1
