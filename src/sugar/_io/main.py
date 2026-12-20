@@ -107,16 +107,28 @@ def _detect_read_fmt_and_return_module(fname, fmt, what='seqs', **kw):
     if fmt is None:
         fmt = detect(fname, what=what, **kw)
     if fmt is None:
+        # decompressed data remembers its source, see _tag_source()
+        source, comp = getattr(fname, '_sugar_source', (None, None))
+        compinfo = f' ({comp} compressed)' if comp else ''
         with _file_opener(fname, mode='r', binary=True) as f:
             if len(f.read(1000).strip()) == 0:
                 if isinstance(fname, str):
                     msg = f'Try to read empty file at {fname}'
+                elif source:
+                    msg = f'Try to read empty data from {source}{compinfo}'
                 else:
-                    msg = 'Try to read empty file-like object'
+                    msg = f'Try to read empty file-like object{compinfo}'
                 raise IOError(msg)
-        where = f' for file {fname}' if isinstance(fname, str) else ''
+        if isinstance(fname, str):
+            where = f' for file {fname}'
+        elif source:
+            where = f' for {source}{compinfo}'
+        else:
+            where = compinfo
         msg = (f'{_MAP_WHAT[what].capitalize()} format cannot be auto-detected{where}. '
                f'Supported formats are: {", ".join(FMTS_ALL[what])}')
+        if comp:
+            msg += f". If this is a tar archive, use archive='{_TAR_COMPRESSIONS[comp]}'."
         raise IOError(msg)
     fmt = fmt.lower()
     try:
@@ -162,6 +174,50 @@ def _detect_compression(fname, archive):
         for comp in _COMPRESSIONS:
             if fname.endswith('.' + comp):
                 return comp
+
+
+# tar archive format names of shutil for the single-file compressions
+_TAR_COMPRESSIONS = {'gz': 'gztar', 'bz2': 'bztar', 'xz': 'xztar'}
+
+
+def _tag_source(f, source, comp):
+    """
+    Remember source (e.g. "file x.gz", "stdin") and compression of decompressed data
+
+    Used for more helpful error messages, if the format cannot be detected.
+    """
+    f._sugar_source = (source, comp)
+    return f
+
+
+def _compression_from_magic(start):
+    """Detect single-file compression (gz, bz2, xz) from first bytes of data"""
+    if start.startswith(_COMPRESSION_MAGIC['gz']):
+        return 'gz'
+    if start.startswith(_COMPRESSION_MAGIC['xz']):
+        return 'xz'
+    # BZh, block size 1-9, block magic or end of stream magic (empty file)
+    if (len(start) >= 10 and start.startswith(_COMPRESSION_MAGIC['bz2']) and
+            start[3] in b'123456789' and
+            start[4:10] in (b'1AY&SY', b'\x17rE8P\x90')):
+        return 'bz2'
+
+
+def _detect_compression_with_data(fname, archive, start):
+    """Detect compression from archive parameter, file name or content"""
+    comp = _detect_compression(fname, archive)
+    if comp is None and archive is None:
+        comp = _compression_from_magic(start)
+    return comp
+
+
+def _read_start(fname, n=10):
+    """Return first bytes of file or b'' if the file cannot be read"""
+    try:
+        with open(fname, 'rb') as f:
+            return f.read(n)
+    except OSError:
+        return b''
 
 
 def _archive_exts_write():
@@ -296,12 +352,29 @@ def _resolve_fname(example_fname='!data/example.gb'):
                 fname = str(fname)
             if not isinstance(fname, str):  # it is a file-like object, pass through
                 fl = fname
+                if (archive is not False and isinstance(fl, (io.BufferedIOBase, io.RawIOBase))
+                        and fl.seekable()):
+                    pos = fl.tell()
+                    start = fl.read(10)
+                    fl.seek(pos)
+                    if comp := _detect_compression_with_data('', archive, start):
+                        # decompress on the fly while reading
+                        module = _compression_module(comp)
+                        return _call_in_context(
+                            is_gen, lambda: _tag_source(module.open(fl), None, comp),
+                            lambda f: reader(f, *args, **kw))
             else:  # it's a string
                 if fname.startswith('!data/'):  # files from example folder
                     fname = fname.removeprefix('!data/')
                     fname = str(files('sugar.tests.data').joinpath(fname))
                 if fname == '-':  # pipe from stdin
-                    fl = io.BytesIO(sys.stdin.buffer.read())
+                    data = sys.stdin.buffer.read()
+                    if archive is not False and (
+                            comp := _detect_compression_with_data('', archive, data[:10])):
+                        data = _compression_module(comp).decompress(data)
+                        fl = _tag_source(io.BytesIO(data), 'stdin', comp)
+                    else:
+                        fl = io.BytesIO(data)
                 elif '://' in fname[:10]:  # it's a urL
                     import requests
                     r = requests.get(fname)
@@ -321,8 +394,10 @@ def _resolve_fname(example_fname='!data/example.gb'):
                         return _call_in_context(
                             is_gen, downloaded,
                             lambda tmpfname: new_reader(tmpfname, *args, archive=archive, **kw))
-                    elif comp := _detect_compression(bname, archive):  # decompress download
-                        fl = io.BytesIO(_compression_module(comp).decompress(r.content))
+                    elif comp := _detect_compression_with_data(bname, archive, r.content[:10]):
+                        # decompress download
+                        fl = _tag_source(io.BytesIO(_compression_module(comp).decompress(r.content)),
+                                         f'URL {fname}', comp)
                     else:
                         # fl = io.StringIO(r.text)  # download is just data
                         fl = io.BytesIO(r.content)  # download is just data
@@ -350,11 +425,13 @@ def _resolve_fname(example_fname='!data/example.gb'):
                     return _call_in_context(
                         is_gen, unpacked,
                         lambda globexpr: new_reader(globexpr, *args, **kw))
-                elif comp := _detect_compression(fname, archive):  # decompress file
+                elif comp := _detect_compression_with_data(
+                        fname, archive, _read_start(fname) if archive is None else b''):
+                        # decompress file
                     # decompress on the fly while reading
                     module = _compression_module(comp)
                     return _call_in_context(
-                        is_gen, lambda: module.open(fname),
+                        is_gen, lambda: _tag_source(module.open(fname), f'file {fname}', comp),
                         lambda f: reader(f, *args, **kw))
                 else:  # fname is just a simple filename, nothing to see, go further
                     fl = fname

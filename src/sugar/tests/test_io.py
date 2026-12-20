@@ -2,6 +2,7 @@
 
 import glob
 from importlib.resources import files
+import io
 from io import BytesIO, StringIO
 import os.path
 import tempfile
@@ -247,6 +248,78 @@ def test_archive_append_not_supported(ext):
         with pytest.raises(ValueError, match='not supported for archives'):
             seqs.write(fname, mode='a')
         assert os.path.getsize(fname) == size
+
+
+@pytest.mark.parametrize('comp', ['gz', 'bz2', 'xz'])
+def test_compression_detect_from_content(monkeypatch, tmp_path, comp):
+    # compressed data without file extension: file, file-like object,
+    # stdin and URL
+    import importlib, sys
+    module = importlib.import_module({'gz': 'gzip', 'bz2': 'bz2', 'xz': 'lzma'}[comp])
+    seqs = read()
+    expected = [str(seq) for seq in seqs]
+    content = module.compress(seqs.tofmtstr('fasta').encode())
+    fname = tmp_path / 'noext'
+    fname.write_bytes(content)
+    assert [str(seq) for seq in read(fname)] == expected
+    assert [str(seq) for seq in iter_(fname)] == expected
+    assert [str(seq) for seq in read(BytesIO(content))] == expected
+    assert [str(seq) for seq in iter_(BytesIO(content))] == expected
+    # stdin
+    monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(BytesIO(content)))
+    assert [str(seq) for seq in read('-')] == expected
+    # URL without file extension
+    requests = pytest.importorskip('requests')
+    class Response:
+        def __init__(self):
+            self.content = content
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(requests, 'get', lambda url: Response())
+    assert [str(seq) for seq in read('https://example.org/download?id=1')] == expected
+    # detection is turned off with archive=False
+    with pytest.raises(IOError, match='cannot be auto-detected'):
+        read(fname, archive=False)
+
+
+def test_compression_magic_no_false_positive():
+    from sugar._io.main import _compression_from_magic
+    # none of the example files is detected as compressed
+    assert len(FNAMES + FNAMES_FTS) > 10
+    for fname in FNAMES + FNAMES_FTS:
+        with open(fname, 'rb') as f:
+            assert _compression_from_magic(f.read(10)) is None, fname
+    assert _compression_from_magic(b'BZh9 hello world') is None
+    assert _compression_from_magic(b'') is None
+
+
+def test_compression_error_message(monkeypatch, tmp_path):
+    # file name and compression are part of the error message,
+    # with hint for tar archives
+    import gzip, sys
+    fname = str(tmp_path / 'test.fasta.tar.bz2')
+    read().write(fname)
+    fname2 = str(tmp_path / 'data.bz2')  # tar archive with misleading name
+    os.rename(fname, fname2)
+    msg = (f'Sequence format cannot be auto-detected for file {fname2} (bz2 compressed). '
+           'Supported formats are: ')
+    hint = ". If this is a tar archive, use archive='bztar'."
+    for func in (read, lambda fname: list(iter_(fname))):
+        with pytest.raises(IOError) as excinfo:
+            func(fname2)
+        assert str(excinfo.value).startswith(msg)
+        assert str(excinfo.value).endswith(hint)
+    assert len(read(fname2, archive='bztar')) == len(read())
+    content = gzip.compress(b'crazy unknown format\n')
+    with pytest.raises(IOError, match=r'auto-detected \(gz compressed\)'):
+        read(BytesIO(content))
+    monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(BytesIO(content)))
+    with pytest.raises(IOError, match=r'auto-detected for stdin \(gz compressed\)'):
+        read('-')
+    fname3 = tmp_path / 'empty.gz'
+    fname3.write_bytes(gzip.compress(b'  \n'))
+    with pytest.raises(IOError, match=r'empty data from file .*empty.gz \(gz compressed\)'):
+        read(fname3)
 
 
 def test_archive_false():
